@@ -1,0 +1,104 @@
+version: '3.7'
+
+services:
+  # ------------------------------------------------
+  # Service Orderer
+  # ------------------------------------------------
+  orderer.example.com:
+    container_name: orderer.example.com
+    image: hyperledger/fabric-orderer:2.5
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - ORDERER_GENERAL_LISTENADDRESS=0.0.0.0
+      - ORDERER_GENERAL_LISTENPORT=7050
+      # Configuration TLS
+      - ORDERER_GENERAL_TLS_ENABLED=true
+      - ORDERER_GENERAL_TLS_PRIVATEKEY=/etc/hyperledger/config/crypto/orderer/tls/server.key
+      - ORDERER_GENERAL_TLS_CERTIFICATE=/etc/hyperledger/config/crypto/orderer/tls/server.crt
+      - ORDERER_GENERAL_TLS_ROOTCAS=[/etc/hyperledger/config/crypto/orderer/tls/tlscacerts/tlsca.example.com-cert.pem]
+      # Configuration MSP (Membership Service Provider)
+      - ORDERER_GENERAL_CLUSTER_ROOTCAS=[/etc/hyperledger/config/crypto/orderer/msp/tlscacerts/tlsca.example.com-cert.pem]
+      - ORDERER_GENERAL_LOCALMSPDIR=/etc/hyperledger/config/crypto/orderer/msp
+      - ORDERER_GENERAL_LOCALMSPID=OrdererMSP
+    working_dir: /opt/gopath/src/github.com/hyperledger/fabric
+    command: orderer
+    volumes:
+      - ./fabric-config/crypto-config/ordererOrganizations/example.com/orderers/orderer.example.com:/etc/hyperledger/config/crypto/orderer
+      - ./fabric-config/config:/etc/hyperledger/config/configtx
+    ports:
+      - 7050:7050
+
+  # ------------------------------------------------
+  # Peer 0 - Organisation 1 (Logistique)
+  # ------------------------------------------------
+  peer0.org1.example.com:
+    container_name: peer0.org1.example.com
+    image: hyperledger/fabric-peer:2.5
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_PEER_ID=peer0.org1.example.com
+      - CORE_PEER_ADDRESS=peer0.org1.example.com:7051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:7051
+      - CORE_PEER_CHAINCODEADDRESS=peer0.org1.example.com:7052
+      - CORE_PEER_CHAINCODELISTENADDRESS=0.0.0.0:7052
+      # MSP
+      - CORE_PEER_LOCALMSPID=Org1MSP
+      - CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp
+      # TLS
+      - CORE_PEER_TLS_ENABLED=true
+      - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
+      - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
+      - CORE_PEER_TLS_ROOTCERT_FILE=/etc/hyperledger/fabric/tls/ca.crt
+      # Base de données CouchDB (pour le Chaincode)
+      - CORE_LEDGER_STATE_STATEDATABASE=CouchDB
+      - CORE_LEDGER_STATE_COUCHDBCONFIG_COUCHDBADDRESS=couchdb0:5984
+    volumes:
+      - /var/run/:/host/var/run/
+      - ./fabric-config/crypto-config/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/msp:/etc/hyperledger/fabric/msp
+      - ./fabric-config/crypto-config/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/tls:/etc/hyperledger/fabric/tls
+    ports:
+      - 7051:7051
+    depends_on:
+      - orderer.example.com
+      - couchdb0
+
+  # ------------------------------------------------
+  # Base de données CouchDB pour Org1
+  # ------------------------------------------------
+  couchdb0:
+    container_name: couchdb0
+    image: couchdb:3.3.3
+    environment:
+      - COUCHDB_USER=admin
+      - COUCHDB_PASSWORD=password
+    ports:
+      - 5984:5984
+
+  # ------------------------------------------------
+  # CLI (Interface de Ligne de Commande) - Pour Administration
+  # ------------------------------------------------
+  cli:
+    container_name: cli
+    image: hyperledger/fabric-tools:2.5
+    tty: true
+    stdin_open: true
+    environment:
+      - GOPATH=/opt/gopath
+      - CORE_PEER_ID=cli
+      - CORE_PEER_ADDRESS=peer0.org1.example.com:7051 # Initialement connecté à Org1
+      - CORE_PEER_LOCALMSPID=Org1MSP
+      - CORE_PEER_MSPCONFIGPATH=/opt/gopath/src/github.com/hyperledger/fabric/peer/crypto/peerOrganizations/org1.example.com/users/Admin@org1.example.com/msp
+      - CORE_PEER_TLS_ENABLED=true
+      - CORE_PEER_TLS_ROOTCERT_FILE=/opt/gopath/src/github.com/hyperledger/fabric/peer/crypto/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/tls/ca.crt
+      - ORDERER_ADDRESS=orderer.example.com:7050
+    working_dir: /opt/gopath/src/github.com/hyperledger/fabric/peer
+    command: /bin/bash -c './scripts/setup_channel.sh' # Script d'auto-exécution (optionnel)
+    volumes:
+      - /var/run/:/host/var/run/
+      - ./chaincode:/opt/gopath/src/traceability_cc # Monte le Chaincode
+      - ./fabric-config/crypto-config:/opt/gopath/src/github.com/hyperledger/fabric/peer/crypto
+      - ./fabric-config/config:/opt/gopath/src/github.com/hyperledger/fabric/peer/channel-artifacts
+      - ./scripts:/opt/gopath/src/github.com/hyperledger/fabric/peer/scripts
+    depends_on:
+      - orderer.example.com
+      - peer0.org1.example.com
